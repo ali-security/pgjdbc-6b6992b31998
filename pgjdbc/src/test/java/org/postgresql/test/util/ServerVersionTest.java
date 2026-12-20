@@ -10,6 +10,8 @@ import org.postgresql.core.ServerVersion;
 import org.junit.Assert;
 import org.junit.Test;
 
+import java.util.Arrays;
+
 public class ServerVersionTest {
   @Test
   public void versionIncreases() {
@@ -31,5 +33,24 @@ public class ServerVersionTest {
     Assert.assertEquals(110006, ServerVersion.from("11.6").getVersionNum());
     Assert.assertEquals(ServerVersion.v10.getVersionNum(), ServerVersion.from("10.0").getVersionNum());
     Assert.assertTrue(ServerVersion.v9_6.getVersionNum() < ServerVersion.from("9.6.4").getVersionNum());
+  }
+
+  @Test(timeout = 30000)
+  public void longVersionStringsParseOnlyAPrefix() {
+    // The server sends the version string; a long run of digits must not take quadratic time.
+    Assert.assertEquals(100001, ServerVersion.from("10.1" + repeat('x', 1000000)).getVersionNum());
+    Assert.assertEquals(90401, ServerVersion.from("9.4.1-" + repeat('1', 1000000)).getVersionNum());
+    try {
+      ServerVersion.from(repeat('1', 1000000));
+      Assert.fail("A version string made of a long run of digits must be rejected");
+    } catch (NumberFormatException expected) {
+      // expected
+    }
+  }
+
+  private static String repeat(char c, int count) {
+    char[] chars = new char[count];
+    Arrays.fill(chars, c);
+    return new String(chars);
   }
 }

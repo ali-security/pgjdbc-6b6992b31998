@@ -6,6 +6,7 @@
 package org.postgresql.test.jdbc2;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 
 import org.postgresql.PGProperty;
 import org.postgresql.core.Oid;
@@ -15,6 +16,7 @@ import org.junit.runner.RunWith;
 import org.junit.runners.Parameterized;
 
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -82,5 +84,62 @@ public class NumericTransferTest extends BaseTest4 {
       }
     }
     statement.close();
+  }
+
+  /**
+   * A scale of 65536 does not fit the binary dscale and used to reach the server as 0, which
+   * turned 1E-65536 into 0.
+   */
+  @Test
+  public void sendScaleBeyondBinaryRange() throws SQLException {
+    assertSentValueIsNotAltered(new BigDecimal(BigInteger.ONE, 65536));
+  }
+
+  /**
+   * A weight of 32768 does not fit the binary int2 and used to reach the server as -32768, which
+   * turned 1E+131072 into 0.
+   */
+  @Test
+  public void sendWeightBeyondBinaryRange() throws SQLException {
+    assertSentValueIsNotAltered(new BigDecimal(BigInteger.ONE, -131072));
+  }
+
+  @Test
+  public void sendLargestBinaryScale() throws SQLException {
+    // Simple mode inlines the value as 1E-16383, and older servers reject exponents beyond 1000
+    assumeNotSimpleQueryMode();
+    final BigDecimal expected = new BigDecimal(BigInteger.ONE, 16383);
+    PreparedStatement statement = con.prepareStatement("select ?::numeric");
+    statement.setBigDecimal(1, expected);
+    ResultSet rs = statement.executeQuery();
+    rs.next();
+    assertEquals(expected, rs.getBigDecimal(1));
+    rs.close();
+    statement.close();
+  }
+
+  /**
+   * The server may reject a value the binary format cannot hold, but it must never receive a
+   * different number.
+   */
+  private void assertSentValueIsNotAltered(BigDecimal value) throws SQLException {
+    PreparedStatement statement = con.prepareStatement("select ?::numeric");
+    try {
+      statement.setBigDecimal(1, value);
+      final ResultSet rs;
+      try {
+        rs = statement.executeQuery();
+      } catch (SQLException e) {
+        // The server reported the out-of-range value instead of storing another number
+        return;
+      }
+      rs.next();
+      final BigDecimal actual = rs.getBigDecimal(1);
+      rs.close();
+      assertTrue("server received " + actual + " instead of " + value,
+          actual != null && value.compareTo(actual) == 0);
+    } finally {
+      statement.close();
+    }
   }
 }
